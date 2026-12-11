@@ -27,6 +27,42 @@ in Diverse Cinematic Scenes</b>
 **Fun-CineForge** contains an end-to-end dataset pipeline for producing large-scale dubbing datasets and an MLLM-based dubbing model designed for diverse cinematic scenes. Using this pipeline, we constructed the first large-scale Chinese television dubbing dataset CineDub-CN, which includes rich annotations and diverse scenes. In monologue, narration, dialogue, and multi-speaker scenes, our dubbing model consistently outperforms state-of-the-art methods in terms of audio quality, lip-sync, timbre transition, and instruction following.
 
 <a name="Open-Source"></a>
+<!-- qwen-audio-guide:start -->
+## Qwen Audio Model Guide
+
+<table>
+<thead>
+<tr>
+<th align="left" scope="col" width="19%">Category</th>
+<th align="left" scope="col" width="81%">Model repositories</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th align="left" scope="row">Speech to Text</th>
+<td><a href="https://github.com/QwenAudio/Fun-ASR">Fun-ASR</a>（<a href="https://github.com/QwenAudio/Fun-ASR">Fun-ASR-Nano</a>、<a href="https://github.com/QwenAudio/Fun-ASR">Fun-ASR-MLT-Nano</a>） · <a href="https://github.com/QwenAudio/SenseVoice">SenseVoice</a></td>
+</tr>
+<tr>
+<th align="left" scope="row">Text to Speech</th>
+<td><a href="https://github.com/QwenAudio/CosyVoice">CosyVoice model</a>（<a href="https://github.com/QwenAudio/CosyVoice">Fun-CosyVoice 3.0</a>、<a href="https://github.com/QwenAudio/CosyVoice">CosyVoice 2.0</a>、<a href="https://github.com/QwenAudio/CosyVoice">CosyVoice 1.0</a>）</td>
+</tr>
+<tr>
+<th align="left" scope="row">Voice conversation</th>
+<td><a href="https://github.com/QwenAudio/Fun-Audio-Chat">Fun-Audio-Chat</a></td>
+</tr>
+<tr>
+<th align="left" scope="row">Audio Decisions &amp; Creation</th>
+<td><a href="https://github.com/QwenAudio/ThinkSound">ThinkSound</a> · <strong><a href="https://github.com/QwenAudio/FunCineForge">FunCineForge</a></strong> · <a href="https://github.com/QwenAudio/FunMusic">FunMusic</a> · <a href="https://github.com/QwenAudio/OmniAudio">OmniAudio</a></td>
+</tr>
+</tbody>
+</table>
+
+> [!NOTE]
+> **Official commercial API services** — Alongside the open-source models above, the team offers independently developed, closed-source flagship models. Choose an API for speech recognition, speech synthesis, or real-time conversation. <kbd>Paid API · Closed-Source</kbd>
+> - **Commercial model series:** Speech recognition: [Qwen-Audio-3.1 ASR series](https://docs.qwencloud.com/developer-guides/speech/speech-to-text-models) · Speech synthesis: [Qwen-Audio-3.1 TTS series](https://docs.qwencloud.com/developer-guides/speech/tts-models) · Real-time conversation: [Qwen-Audio-3.1 Realtime series](https://docs.qwencloud.com/developer-guides/speech/s2s-models)
+> - **Paid API & Commercial Apps:** See API pricing and docs on [QwenCloud](https://docs.qwencloud.com/developer-guides/getting-started/model-selection#speech) and [Alibaba Cloud Model Studio](https://www.alibabacloud.com/help/en/model-studio/models#speech); try commercial apps at [CosyVoice APP, PC, and Studio](https://cosyvoice.net/?lang=en) <kbd>Commercial App</kbd>.
+<!-- qwen-audio-guide:end -->
+
 ## Open Source 🎬
 You can access [https://funcineforge.github.io/](https://funcineforge.github.io/) to get our CineDub-CN dataset samples and demo samples. 
 
