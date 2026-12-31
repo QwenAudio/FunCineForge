@@ -7,6 +7,8 @@ input=/nfs/yanzhang.ljx/workspace/datasets/YingShi/raw_zh
 output=/nfs/yanzhang.ljx/workspace/datasets/YingShi/clean/zh
 lang='zh'
 device='cpu'
+segment_args=()
+script_dir=$(dirname "$0")
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -16,6 +18,7 @@ while [[ $# -gt 0 ]]; do
         --output)       output="$2"      ;;
         --lang)         lang="$2"      ;;
         --device)       device="$2"      ;;
+        --segment_config) segment_args=(--segment_config "$2") ;;
         *)
             echo "未知参数: $1" >&2
             exit 1
@@ -26,10 +29,10 @@ done
 
 if [ ${stage} -le 1 ] && [ ${stop_stage} -ge 1 ]; then
         echo "$(basename $0) Stage 1/2: Generate srt and timestamp"
-        python videoclipper.py \
+        python "$script_dir/videoclipper.py" \
                 --stage 1 \
-                --file $input \
-                --output_dir $output \
+                --file "$input" \
+                --output_dir "$output" \
                 --sd_switch "yes" \
                 --lang $lang \
                 --device $device \
@@ -38,11 +41,12 @@ fi
 
 if [ ${stage} -le 2 ] && [ ${stop_stage} -ge 2 ]; then
         echo "$(basename $0) Stage 2/2: Trim long videos by punctuation marks"
-        python videoclipper.py \
+        python "$script_dir/videoclipper.py" \
                 --stage 2 \
-                --file $input \
-                --output_dir $output \
+                --file "$input" \
+                --output_dir "$output" \
                 --lang $lang \
                 --device "cpu" \
+                "${segment_args[@]}" \
                 --skip_processed
 fi

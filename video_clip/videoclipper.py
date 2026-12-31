@@ -1,6 +1,4 @@
 import os
-import torch
-import librosa
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import multiprocessing as mp
@@ -8,7 +6,7 @@ from moviepy.video.io.VideoFileClip import VideoFileClip, AudioFileClip
 from utils.subtitle_utils import generate_srt, generate_srt_clip, process_asr_to_sentence_info
 from utils.argparse_tools import ArgumentParser
 from utils.trans_utils import write_state, load_state, convert_pcm_to_float
-from funasr import AutoModel
+from utils.segments import build_segments, load_segment_config, speaker_id as get_speaker_id
 # If you find that the generated srt file is too fragmented, you need to add "if punc_id > 2:" to line 167 after "sentence_text += punc_list[punc_id - 2]" in funasr 1.2.7 funasr.utils.timestamp_tools file.
 _MODEL_CACHE = {}
 _process_local = None
@@ -26,6 +24,7 @@ class VideoClipper():
         data = convert_pcm_to_float(data)
 
         if sr != 16000:
+            import librosa
             data = librosa.resample(data, orig_sr=sr, target_sr=16000)
             sr = 16000
         if len(data.shape) == 2:
@@ -100,13 +99,14 @@ class VideoClipper():
             video.close()
             del video
             
+        import librosa
         wav, sr = librosa.load(audio_file, sr=16000)
         results = self.recog((sr, wav), audio_file, sd_switch, {'video_filename': video_filename})
         if os.path.exists(audio_file):
             os.remove(audio_file)
         return results
 
-    def video_clip(self, state, output_dir=None):
+    def video_clip(self, state, output_dir=None, segment_config=None):
         """
         Clip the video based on the given dest_text or provided timestamps in the state.
         """
@@ -117,19 +117,18 @@ class VideoClipper():
         raw_audio_file = state['raw_audio_file']
         instrumental_file = state['instrumental_file']
         
-        # timestamps
-        ts = []
-        for sentence in sentences:
-            start_time = sentence['start'] / 1000.0  # Convert to seconds
-            end_time = sentence['end'] / 1000.0  # Convert to seconds
-            speaker_id = sentence.get('spk', 'unknown')  # Get speaker id from the sentence
-            ts.append([start_time, end_time, speaker_id])
+        if segment_config:
+            groups = list(build_segments(sentences, segment_config))
+        else:
+            groups = [[sentence] for sentence in sentences]
         srt_index = 1
         time_acc_ost = 0.0
 
-        if len(ts):
-            time_acc_ost = 0.0
-            for i, (start, end, speaker_id) in enumerate(ts):
+        if groups:
+            for i, group in enumerate(groups):
+                start = group[0]['start'] / 1000.0
+                end = max(sent['end'] for sent in group) / 1000.0
+                speaker_id = group[0].get('spk', 'unknown')
                 clipped_folder = os.path.join(output_dir, 'clipped')
                 vocal_folder = os.path.join(output_dir, 'vocals')
                 instrumental_folder = os.path.join(output_dir, 'instrumental')
@@ -138,9 +137,13 @@ class VideoClipper():
                 os.makedirs(instrumental_folder, exist_ok=True)
 
                 # Create filename
-                srt_clip, subs, srt_index = generate_srt_clip(
-                    sentences, start, end, begin_index=srt_index-1, time_acc_ost=time_acc_ost
-                )
+                if segment_config:
+                    # Limit subtitles to this group, in clip-local time.
+                    srt_clip, subs, _ = generate_srt_clip(group, start, end)
+                else:
+                    srt_clip, subs, srt_index = generate_srt_clip(
+                        sentences, start, end, begin_index=srt_index-1, time_acc_ost=time_acc_ost
+                    )
                 if not subs:
                     print(f"[WARNING] 空片段跳过生成")
                     continue
@@ -150,7 +153,13 @@ class VideoClipper():
                 start_minutes = int((subs[0][0][0] % 3600) // 60)
                 start_seconds = int(subs[0][0][0] % 60)
                 start_milliseconds = int((subs[0][0][0] - int(subs[0][0][0])) * 100)  # Extract milliseconds
-                if speaker_id != 'unknown':
+                if segment_config:
+                    # Grouped cues start at zero, so name clips from the source.
+                    clip_filename = f"{video_name_without_ext}_{i:05d}_{group[0]['start']}_{int(round(end * 1000))}"
+                    speakers = {get_speaker_id(s) for s in group}
+                    if len(speakers) == 1 and None not in speakers:
+                        clip_filename += f"_spk{speaker_id}"
+                elif speaker_id != 'unknown':
                     clip_filename = f"{video_name_without_ext}_{start_hours:02}_{start_minutes:02}_{start_seconds:02}_{start_milliseconds:02}_spk{speaker_id}"
                 else:
                     clip_filename = f"{video_name_without_ext}_{start_hours:02}_{start_minutes:02}_{start_seconds:02}_{start_milliseconds:02}"
@@ -163,7 +172,12 @@ class VideoClipper():
                 vocal_clip = os.path.join(vocal_folder, clip_filename) + '.wav'
                 instrumental_clip = os.path.join(instrumental_folder, clip_filename) + '.wav'
                 
-                if not (os.path.exists(video_clip) and os.path.exists(audio_clip) and os.path.exists(clip_srt_file)):
+                required = [video_clip, audio_clip, clip_srt_file]
+                if segment_config and vocal_file:
+                    required.append(vocal_clip)
+                    if instrumental_file:
+                        required.append(instrumental_clip)
+                if not all(os.path.exists(path) for path in required):
                     # clip the raw video and audio of this video
                     if vocal_file is None:
                         with VideoFileClip(video_file) as video:
@@ -178,12 +192,17 @@ class VideoClipper():
                             end = min(end, video.duration)
                             sub_v = video.subclipped(start, end)
                             sub_v.write_videofile(video_clip, audio_codec="aac", logger=None)
+                            if segment_config and not raw_audio_file and sub_v.audio is not None:
+                                sub_v.audio.write_audiofile(audio_clip, codec='pcm_s16le', logger=None)
                             sub_v.close()
                             del sub_v
                         with AudioFileClip(vocal_file) as vocal:
                             end = min(end, vocal.duration)
                             sub_vo = vocal.subclipped(start, end)
                             sub_vo.write_audiofile(vocal_clip, codec='pcm_s16le', logger=None)
+                            if segment_config and not raw_audio_file and not os.path.exists(audio_clip):
+                                # A silent source video can still have a separate vocal track.
+                                sub_vo.write_audiofile(audio_clip, codec='pcm_s16le', logger=None)
                             sub_vo.close()
                             del sub_vo
                         if instrumental_file:
@@ -206,7 +225,7 @@ class VideoClipper():
 
                 time_acc_ost += (end - start)
             
-            message = f"{len(ts)} periods found in the speech, clips created."
+            message = f"{len(groups)} periods found in the speech, clips created."
         else:
             message = "[WARNING] No valid periods found in the speech."
 
@@ -222,6 +241,7 @@ def init_models(lang='zh', device='cpu'):
     
     # 下载并缓存模型
     if lang == 'zh':
+        from funasr import AutoModel
         model = AutoModel(
             model="iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch",
             vad_model="damo/speech_fsmn_vad_zh-cn-16k-common-pytorch",
@@ -231,6 +251,7 @@ def init_models(lang='zh', device='cpu'):
         )
     elif lang == 'en':
         try:
+            import torch
             from qwen_asr import Qwen3ASRModel
         except ImportError:
             print("[ERROR] The qwen_asr package was not detected. If you want to run it on long English videos, please add the Qwen3-ASR environment.")
@@ -262,6 +283,7 @@ def init_models(lang='zh', device='cpu'):
 
 
 def _init_worker(lang: str, device: str):
+    import torch
     global _process_local
     if _process_local is None:
         worker_id = mp.current_process().name
@@ -289,7 +311,7 @@ def _init_worker(lang: str, device: str):
             _process_local = {'model': init_models(lang, 'cpu')}
 
 
-def runner(stage, video_file, raw_audio_file, vocal_file, instrumental_file, sd_switch, output_dir, lang):
+def runner(stage, video_file, raw_audio_file, vocal_file, instrumental_file, sd_switch, output_dir, lang, segment_config=None):
     global _process_local
     model = None
     if stage == 1:
@@ -310,6 +332,7 @@ def runner(stage, video_file, raw_audio_file, vocal_file, instrumental_file, sd_
         
     if stage == 1:
         if mode == 'audio':
+            import librosa
             wav, sr = librosa.load(vocal_file, sr=16000)
             res_srt, state = audio_clipper.recog((sr, wav), vocal_file, sd_switch, {'audio_filename': vocal_file})
         elif mode == 'video':
@@ -326,7 +349,11 @@ def runner(stage, video_file, raw_audio_file, vocal_file, instrumental_file, sd_
         state['raw_audio_file'] = raw_audio_file
         state['vocal_file'] = vocal_file
         state['instrumental_file'] = instrumental_file
-        message = audio_clipper.video_clip(state, output_dir=output_dir)
+        if segment_config:
+            series = os.path.basename(os.path.dirname(video_file))
+            name = os.path.splitext(os.path.basename(video_file))[0]
+            output_dir = os.path.join(segment_config.output_dir, series, name)
+        message = audio_clipper.video_clip(state, output_dir, segment_config)
         print(f"✅ Stage 2 clip: {message}")
      
 def count_srt_entries(srt_path):
@@ -365,7 +392,7 @@ def find_all_videos(folder, base_output_dir=None, stage=1, skip_processed=True):
     return all_videos
 
 
-def process_single_video(video_file, stage, sd_switch, base_output_dir, lang):
+def process_single_video(video_file, stage, sd_switch, base_output_dir, lang, segment_config=None):
     try:
         video_name = os.path.splitext(os.path.basename(video_file))[0]
         parent_dir = os.path.dirname(video_file)
@@ -382,7 +409,7 @@ def process_single_video(video_file, stage, sd_switch, base_output_dir, lang):
         parent_dir_name = os.path.basename(parent_dir)
         output_dir = os.path.join(base_output_dir, parent_dir_name, video_name)
         os.makedirs(output_dir, exist_ok=True)
-        runner(stage, video_file, raw_audio_file, vocal_file, instrumental_file, sd_switch, output_dir, lang)
+        runner(stage, video_file, raw_audio_file, vocal_file, instrumental_file, sd_switch, output_dir, lang, segment_config)
     except Exception as e:
         print(f"❌ failed: {video_file}, error: {e}")
 
@@ -404,6 +431,7 @@ def get_parser():
     parser.add_argument("--skip_processed", action="store_true", help="Skip already processed videos")
     parser.add_argument("--lang", type=str, default="zh", help="Language: zh or en")
     parser.add_argument("--device", type=str, default="cpu", choices=["cpu", "cuda", "gpu"], help="Device to use")
+    parser.add_argument("--segment_config", help="Stage 2 YAML for grouping ASR sentences into clips")
     return parser
 
 
@@ -423,6 +451,15 @@ def main(cmd=None):
     if device == 'gpu':
         device = 'cuda'
 
+    segment_config = None
+    if stage == 2 and args.segment_config:
+        segment_config = load_segment_config(args.segment_config, output_dir)
+        # The sentence-count heuristic does not apply to grouped clips.
+        skip_processed = False
+
+    if device == 'cuda':
+        import torch
+
     if stage == 1 and device=='cpu':
         print(f"⏳ Pre-downloading models for {lang} on {device}...")
         init_models(lang, device)
@@ -439,7 +476,7 @@ def main(cmd=None):
     if not os.path.isdir(file_or_folder):
         if stage == 1:
             _init_worker(lang, device)
-        process_single_video(file_or_folder, stage, sd_switch, output_dir, lang)
+        process_single_video(file_or_folder, stage, sd_switch, output_dir, lang, segment_config)
         print(f"✅ Done single file: {file_or_folder}")
         return
         
@@ -464,7 +501,7 @@ def main(cmd=None):
             max_workers=max_workers
         ) as executor:
             futures = [
-                executor.submit(process_single_video, file, stage, sd_switch, output_dir, lang)
+                executor.submit(process_single_video, file, stage, sd_switch, output_dir, lang, segment_config)
                 for file in all_videos
             ]
             _wait_futures(futures)
