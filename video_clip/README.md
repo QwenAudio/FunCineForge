@@ -33,8 +33,42 @@ English:
 bash run.sh -stage 1 --stop_stage 2 --input datasets/raw_en/小谢尔顿第一季/01.mp4 --output datasets/clean/en --lang en --device gpu
 ```
 
+### Group short sentences in Stage 2
+
+The default is still one clip per ASR sentence. To keep nearby turns in one
+clip, reuse an existing Stage 1 directory (`--output`) and pass a YAML file.
+Save the following as `dialogue.yaml`:
+
+```yaml
+output_dir: datasets/dialogues/zh
+mode: dialogue
+max_gap_ms: 800
+max_duration_ms: 30000
+min_duration_ms: 1000
+min_sentences: 2
+min_speakers: 2
+```
+
+```bash
+bash run.sh --stage 2 --stop_stage 2 --input datasets/raw_zh \
+    --output datasets/clean/zh --segment_config dialogue.yaml
+```
+
+- `dialogue` accepts speaker changes. Use `mode: speaker` and `min_speakers: 1`
+  to join only consecutive sentences with the same known speaker. Unknown
+  speakers do not count toward the minimum. Use `min_speakers: 0` for input
+  without speaker labels.
+- Groups grow in time order up to the gap and duration limits, including
+  pauses and overlapping turns. Each sentence belongs to at most one group.
+  A sentence longer than the maximum is skipped, as are finished groups below
+  any minimum. The original ASR state is unchanged.
+- Use a fresh `output_dir` for each configuration, separate from the Stage 1
+  directory. Use this new directory as `--root` for speaker diarization.
+  Each clip has its own subtitle timeline and retains individual speaker
+  labels. A rerun checks the files for each group, including separated audio
+  tracks when present.
+
 ## Illustrate
-- For Chinese videos, if you find that the generated srt file is too fragmented, you need to add "if punc_id > 2:" to line 167 after "sentence_text += punc_list[punc_id - 2]" in funasr 1.2.7 funasr.utils.timestamp_tools file.
   
 - For English videos, please execute the following commands in this directory to configure the Qwen3-ASR environment and pre-download the model files to your local machine.
 ```
