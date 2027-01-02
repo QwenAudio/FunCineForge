@@ -142,6 +142,8 @@ python cot.py --root_dir datasets/clean/en --lang en --provider google --model g
 python build_datasets.py --root_zh datasets/clean/zh --root_en datasets/clean/en --out_dir datasets/clean --save
 ```
 
+With `--save`, `train.jsonl` and `test.jsonl` are written to `--out_dir`. Each film contributes up to `--test_per_film` accepted clips to the test set (default 5). A shorter film contributes all its clips to the test set. Use `--test_per_film 0` for training only. For the same accepted inputs and `--seed` (default 100), changing `--workers` preserves the split and row order.
+
 <a name="Dubbing-Model"></a>
 ## Dubbing Model ⚙️
 We've open-sourced the inference code and the **infer.sh** script, and provided some test cases in the data folder for your experience. Inference requires a consumer-grade GPU. Run the following command:
