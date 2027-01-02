@@ -140,6 +140,8 @@ python cot.py --root_dir datasets/clean/en --lang en --provider google --model g
 python build_datasets.py --root_zh datasets/clean/zh --root_en datasets/clean/en --out_dir datasets/clean --save
 ```
 
+加上 `--save` 后，`train.jsonl` 和 `test.jsonl` 会写入 `--out_dir`。每部影片最多抽取 `--test_per_film` 个有效片段作为测试集（默认 5 个），不足时全部用于测试。只构建训练集时设为 `--test_per_film 0`。有效输入与 `--seed`（默认 100）相同时，改变 `--workers` 不影响划分和记录顺序。
+
 <a name="Dubbing-Model"></a>
 ## 配音模型 ⚙️
 我们开源了推理代码和 **infer.sh** 脚本，在 data 文件夹中提供了一些测试样例，以供体验。推理需要一张消费级 GPU。按下面的命令运行：

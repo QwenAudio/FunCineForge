@@ -7,7 +7,7 @@ import pickle
 from opencc import OpenCC
 cc_t2s = OpenCC("t2s")
 from typing import List, Set, Tuple, Dict, Any
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 import random
 import numpy as np
@@ -759,17 +759,20 @@ def process_single_rttm(rttm_path, lang, tokenizer):
     return result
 
 
-def batch_process(root_zh: str, root_en: str, output_dir: str, tokenizer_path: str, workers: int, save: bool):
-    tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)        
+def batch_process(root_zh: str, root_en: str, output_dir: str, tokenizer_path: str,
+                  workers: int, save: bool, *, seed: int = 100, test_per_film: int = 5):
+    if test_per_film < 0:
+        raise ValueError("test_per_film must be non-negative")
+    tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
     rttm_entries = []  # (rttm_path, lang)
     if root_zh and os.path.isdir(root_zh):
         zh_files = find_rttm_files(root_zh)
         print(f"[INFO] 从中文目录 {root_zh} 找到 {len(zh_files)} 个RTTM文件")
-        rttm_entries.extend([(f, "zh") for f in zh_files])
+        rttm_entries.extend([(f, "zh") for f in sorted(zh_files)])
     if root_en and os.path.isdir(root_en):
         en_files = find_rttm_files(root_en)
         print(f"[INFO] 从英文目录 {root_en} 找到 {len(en_files)} 个RTTM文件")
-        rttm_entries.extend([(f, "en") for f in en_files])
+        rttm_entries.extend([(f, "en") for f in sorted(en_files)])
     if not rttm_entries:
         print(f"[ERROR] 未找到任何RTTM文件")
         return
@@ -792,13 +795,11 @@ def batch_process(root_zh: str, root_en: str, output_dir: str, tokenizer_path: s
                     
     with ThreadPoolExecutor(max_workers=workers) as exe:
         func = partial(process_single_rttm, tokenizer=tokenizer)
-        futures = {
-            exe.submit(func, rttm_path, lang): (rttm_path, lang)
-            for (rttm_path, lang) in rttm_entries
-        }
-        for i, fut in enumerate(as_completed(futures)):
+        # 并发执行，按路径顺序收集，使随机抽样不受线程完成顺序影响。
+        futures = [exe.submit(func, path, lang) for path, lang in rttm_entries]
+        for fut in futures:
             try:
-                result = fut.result(timeout=120)  
+                result = fut.result()
             except Exception as e:
                 print(f"[ERROR] {str(e)}")
                 skip_count += 1
@@ -835,11 +836,12 @@ def batch_process(root_zh: str, root_en: str, output_dir: str, tokenizer_path: s
     os.makedirs(output_dir, exist_ok=True)
     train_path = os.path.join(output_dir, "train.jsonl")
     test_path = os.path.join(output_dir, "test.jsonl")
-    if save:        
+    if save:
+        rng = random.Random(seed)
         with open(train_path, "w", encoding="utf-8") as ftrain, open(test_path, "w", encoding="utf-8") as ftest:
-            for _, recs in film_record.items():
-                test_indices = random.sample(range(len(recs)), 5) # 每部电影随机选取5个样本作为测试集
-                test_set = set(test_indices)
+            for recs in film_record.values():
+                count = min(test_per_film, len(recs))
+                test_set = set(rng.sample(range(len(recs)), count))
                 for idx, rec in enumerate(recs):
                     if idx in test_set:
                         ftest.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -872,6 +874,7 @@ if __name__ == "__main__":
     parser.add_argument("--out_dir", required=True, help="保存 train/test jsonl 的目录")
     parser.add_argument("--workers", type=int, default=120, help="并发 worker 数")
     parser.add_argument("--tokenizer_path", default="tokenizer/Qwen2-0.5B-CosyVoice-BlankEN", help="预测text token length 的tokenizer目录")
+    parser.add_argument("--test_per_film", type=int, default=5, help="每部电影最多抽取的测试样本数，0 表示全部用于训练")
     parser.add_argument("--seed", type=int, default=100, help="随机种子")
     parser.add_argument("--save", action="store_true", help="是否划分测试集和训练集并保存")
     args = parser.parse_args()
@@ -887,5 +890,7 @@ if __name__ == "__main__":
         print(f"[INFO] 英文数据集: {args.root_en}")
         
     print("[INFO] 生成数据集并统计..." if args.save else "[INFO] 仅进行双向验证修正文件并统计...")
-    random.seed(args.seed)
-    batch_process(args.root_zh, args.root_en, output_dir=args.out_dir, tokenizer_path = args.tokenizer_path, workers=args.workers, save=args.save)
+    batch_process(
+        args.root_zh, args.root_en, output_dir=args.out_dir, tokenizer_path=args.tokenizer_path,
+        workers=args.workers, save=args.save, seed=args.seed, test_per_film=args.test_per_film,
+    )
